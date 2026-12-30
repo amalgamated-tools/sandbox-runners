@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+import logging
 import time
 from dataclasses import dataclass
 from datetime import datetime
@@ -11,6 +13,10 @@ import jwt
 
 API = "https://api.github.com"
 HEADERS = {"Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28"}
+# Waits between attempts to register a runner, about 45 seconds in all.
+REGISTER_RETRY_DELAYS = (1, 3, 10, 30)
+
+log = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -19,6 +25,12 @@ class Runner:
     name: str
     status: str  # online or offline
     busy: bool
+
+
+def _is_temporary(exc: httpx.HTTPError) -> bool:
+    if isinstance(exc, httpx.HTTPStatusError):
+        return exc.response.status_code in (500, 502, 503, 504)
+    return isinstance(exc, httpx.TransportError)
 
 
 class GitHubApp:
@@ -58,7 +70,38 @@ class GitHubApp:
     async def generate_jitconfig(
         self, installation_id: int, repo: str, name: str, labels: list[str]
     ) -> tuple[int, str]:
-        """Register a one-job runner on repo. Returns its id and encoded config."""
+        """Register a one-job runner on repo. Returns its id and encoded config.
+
+        GitHub sends the queued webhook once, so giving up here leaves the job
+        without a runner. Temporary errors are retried.
+        """
+        for attempt, delay in enumerate((*REGISTER_RETRY_DELAYS, None)):
+            try:
+                return await self._register(installation_id, repo, name, labels)
+            except httpx.HTTPError as exc:
+                if (
+                    attempt
+                    and isinstance(exc, httpx.HTTPStatusError)
+                    and exc.response.status_code == 409
+                ):
+                    # An earlier attempt registered the runner but its reply was
+                    # lost, and the config can't be fetched again. Start over.
+                    await self._delete_unused_runner(installation_id, repo, name)
+                    return await self._register(installation_id, repo, name, labels)
+                if delay is None or not _is_temporary(exc):
+                    raise
+                log.warning("registering runner %s failed, retrying in %ss: %r", name, delay, exc)
+                await asyncio.sleep(delay)
+        raise AssertionError("unreachable")
+
+    async def _delete_unused_runner(self, installation_id: int, repo: str, name: str) -> None:
+        runner = (await self.list_runners(installation_id, repo)).get(name)
+        if runner and runner.status == "offline" and not runner.busy:
+            await self.delete_runner(installation_id, repo, runner.id)
+
+    async def _register(
+        self, installation_id: int, repo: str, name: str, labels: list[str]
+    ) -> tuple[int, str]:
         resp = await self._request(
             installation_id,
             "POST",
