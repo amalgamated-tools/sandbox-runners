@@ -1,13 +1,23 @@
 name: Sandbox smoke test
 on:
   workflow_dispatch:
+    inputs:
+      plan:
+        description: Sandbox plan to test
+        type: choice
+        default: default
+        options: [default, 1c-2g, 2c-4g, 4c-8g, 8c-16g]
   push:
     branches: [main]
     paths: [.github/workflows/sandbox-smoke.yml]
 
 jobs:
   smoke:
-    runs-on: [self-hosted, render-sandbox]
+    name: smoke (${{ inputs.plan || 'default' }})
+    # A push has no inputs, so it tests the default plan.
+    runs-on:
+      - self-hosted
+      - ${{ (inputs.plan || 'default') == 'default' && 'render-sandbox' || format('render-sandbox-{0}', inputs.plan) }}
     timeout-minutes: 15
     services:
       postgres:
@@ -22,6 +32,20 @@ jobs:
           echo "runner: $RUNNER_NAME"
           uname -a; nproc; free -h
           docker run --rm hello-world | head -2
+      - name: Check the sandbox size
+        if: (inputs.plan || 'default') != 'default'
+        env:
+          PLAN: ${{ inputs.plan }}
+        run: |
+          want_cpus=${PLAN%%c-*}
+          want_gb=${PLAN##*-}; want_gb=${want_gb%g}
+          cpus=$(nproc)
+          mem_mb=$(awk '/^MemTotal:/ {print int($2 / 1024)}' /proc/meminfo)
+          echo "plan $PLAN: $cpus CPUs, $mem_mb MB"
+          # MemTotal leaves out what the kernel reserves, so allow 20% below the plan's size.
+          [ "$cpus" -eq "$want_cpus" ]
+          [ "$mem_mb" -ge $((want_gb * 1024 * 80 / 100)) ]
+          [ "$mem_mb" -le $((want_gb * 1024 * 110 / 100)) ]
       - run: docker run --rm --network host -e PGPASSWORD=x postgres:16-alpine psql -h 127.0.0.1 -U postgres -tAc 'select 42'
       - uses: astral-sh/setup-uv@v6
       - run: uv run pytest -q
