@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -11,8 +12,8 @@ from sandbox_runners.launcher import (
     Launcher,
     QueuedJob,
     parse_name,
-    runner_labels,
     runner_name,
+    runner_spec,
     start_command,
 )
 
@@ -102,10 +103,37 @@ def test_name_round_trip():
         (["ubuntu-latest"], False),
         (["self-hosted"], False),
         (["self-hosted", "render-sandbox", "gpu"], False),
+        (["self-hosted", "render-sandbox-4c-8g", "gpu"], False),
+        (["self-hosted", "render-sandbox-3c-5g"], False),
+        (["self-hosted", "render-sandbox", "render-sandbox-4c-8g"], False),
     ],
 )
-def test_runner_labels(labels, ours):
-    assert (runner_labels(labels, SETTINGS) is not None) is ours
+def test_runner_spec_matches_only_our_jobs(labels, ours):
+    assert (runner_spec(labels, SETTINGS) is not None) is ours
+
+
+@pytest.mark.parametrize(
+    ("label", "plan"),
+    [
+        ("render-sandbox", "2c-4g"),
+        ("render-sandbox-1c-2g", "1c-2g"),
+        ("render-sandbox-2c-4g", "2c-4g"),
+        ("render-sandbox-4c-8g", "4c-8g"),
+        ("Render-Sandbox-8C-16G", "8c-16g"),
+    ],
+)
+async def test_launch_uses_the_plan_in_the_label(label, plan):
+    sbx, gh = FakeSandboxes(), FakeGitHub()
+    await Launcher(SETTINGS, gh, sbx).launch(job(["self-hosted", label]))
+    assert sbx.created[0]["plan"] == plan
+    # Only this routing label, so jobs for another plan can't take the runner.
+    assert gh.registered[0][3] == sorted(["linux", label.lower(), "self-hosted", "x64"])
+
+
+async def test_sandbox_plan_setting_changes_only_the_plain_label():
+    settings = replace(SETTINGS, sandbox_plan="4c-8g")
+    assert runner_spec(["render-sandbox"], settings).plan == "4c-8g"
+    assert runner_spec(["render-sandbox-1c-2g"], settings).plan == "1c-2g"
 
 
 def test_start_command_keeps_config_off_the_command_line_of_the_runner():

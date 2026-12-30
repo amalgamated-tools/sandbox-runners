@@ -44,14 +44,31 @@ def parse_name(name: str | None) -> tuple[int, int, int] | None:
     return (int(m[1]), int(m[2]), int(m[3])) if m else None
 
 
-def runner_labels(job_labels: list[str], settings: Settings) -> list[str] | None:
-    """The labels to register a runner with, or None if the job isn't ours."""
+@dataclass(frozen=True)
+class RunnerSpec:
+    labels: list[str]
+    plan: str
+
+
+def runner_spec(job_labels: list[str], settings: Settings) -> RunnerSpec | None:
+    """The runner to start for a job, or None if the job isn't ours.
+
+    GitHub gives a job to any idle runner that has all of its labels, not to the
+    runner started for it. So a runner carries exactly one routing label:
+    otherwise a `render-sandbox` job could take a `render-sandbox-8c-16g` runner
+    and leave the larger job with no runner that matches.
+    """
     wanted = {label.lower() for label in job_labels}
-    if settings.runner_label.lower() not in wanted:
+    routing = wanted & settings.plan_by_label.keys()
+    if not routing:
         return None
-    if not wanted <= {label.lower() for label in settings.allowed_labels}:
+    if len(routing) > 1:
+        log.warning("ignoring job with more than one sandbox label: %s", sorted(routing))
         return None
-    return sorted(settings.allowed_labels)
+    if not wanted - routing <= {label.lower() for label in settings.extra_labels}:
+        return None
+    (label,) = routing
+    return RunnerSpec(sorted(settings.extra_labels | {label}), settings.plan_by_label[label])
 
 
 def start_command(jitconfig: str) -> str:
@@ -87,8 +104,8 @@ class Launcher:
             cursor = page.next_cursor
 
     async def launch(self, job: QueuedJob) -> str | None:
-        labels = runner_labels(job.labels, self.settings)
-        if labels is None:
+        spec = runner_spec(job.labels, self.settings)
+        if spec is None:
             return None
         name = runner_name(job.installation_id, job.repo_id, job.job_id)
         async for _ in self._live_sandboxes(name):
@@ -96,14 +113,14 @@ class Launcher:
             return None
 
         runner_id, jitconfig = await self.github.generate_jitconfig(
-            job.installation_id, job.repo, name, labels
+            job.installation_id, job.repo, name, spec.labels
         )
         sandbox_id = None
         try:
             sb = await self.sandboxes.create(
                 name=name,
                 image=self.settings.sandbox_image,
-                plan=self.settings.sandbox_plan,
+                plan=spec.plan,
                 sandbox_group_id=self.settings.sandbox_group_id,
                 timeout_seconds=self.settings.job_timeout_seconds,
                 # The runner runs detached, not inside an exec, so idle
@@ -120,7 +137,7 @@ class Launcher:
             log.exception("failed to start runner %s", name)
             await self._cleanup(job.installation_id, job.repo, runner_id, sandbox_id)
             raise
-        log.info("started runner %s in sandbox %s for %s", name, sandbox_id, job.repo)
+        log.info("started runner %s in %s sandbox %s for %s", name, spec.plan, sandbox_id, job.repo)
         return sandbox_id
 
     async def _exec(self, sandbox_id: str, command: str) -> tuple[int, str]:

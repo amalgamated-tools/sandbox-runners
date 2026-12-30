@@ -5,6 +5,9 @@ from __future__ import annotations
 import os
 from dataclasses import dataclass, field
 
+# Render sandbox plans a job can ask for by label, as in `render-sandbox-4c-8g`.
+SANDBOX_PLANS = ("1c-2g", "2c-4g", "4c-8g", "8c-16g")
+
 
 def _required(name: str) -> str:
     value = os.environ.get(name)
@@ -19,7 +22,8 @@ class Settings:
     github_app_private_key: str
     github_webhook_secret: str
     # The label that routes a job to Render sandboxes, as in
-    # `runs-on: [self-hosted, render-sandbox]`.
+    # `runs-on: [self-hosted, render-sandbox]`. It gets `sandbox_plan`; add a
+    # plan as a suffix to choose another, as in `render-sandbox-4c-8g`.
     runner_label: str = "render-sandbox"
     # Labels a runner may also carry. A job that asks for any other label
     # (for example `gpu`) is left for another runner.
@@ -36,8 +40,10 @@ class Settings:
     sweep_interval_seconds: int = 5 * 60
 
     @property
-    def allowed_labels(self) -> frozenset[str]:
-        return self.extra_labels | {self.runner_label}
+    def plan_by_label(self) -> dict[str, str]:
+        """Each label that routes a job here, and the sandbox plan it gets."""
+        base = self.runner_label.lower()
+        return {base: self.sandbox_plan} | {f"{base}-{plan}": plan for plan in SANDBOX_PLANS}
 
     @classmethod
     def from_env(cls) -> Settings:
