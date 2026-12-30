@@ -12,7 +12,7 @@ services:
       - key: RENDER_API_KEY
         sync: false
       - key: RENDER_WORKSPACE_ID
-        value: tea-db414o6i0phs73ejnt1g
+        value: tea-dbuc7p2jnfac73cq4gf0
       - key: GITHUB_APP_ID
         value: "5793560"
       - key: GITHUB_APP_PRIVATE_KEY
