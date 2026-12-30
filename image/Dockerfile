@@ -7,6 +7,7 @@ FROM ubuntu:24.04
 ARG RUNNER_VERSION=2.338.2
 ENV DEBIAN_FRONTEND=noninteractive
 
+# Ubuntu 24.04 ships git 2.43, so a current git comes from the git-core PPA.
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
       build-essential ca-certificates curl git gnupg iproute2 iptables jq \
@@ -15,9 +16,13 @@ RUN apt-get update \
  && curl -fsSL https://download.docker.com/linux/ubuntu/gpg -o /etc/apt/keyrings/docker.asc \
  && echo "deb [arch=amd64 signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/ubuntu noble stable" \
       > /etc/apt/sources.list.d/docker.list \
+ && curl -fsSL "https://keyserver.ubuntu.com/pks/lookup?op=get&search=0xF911AB184317630C59970973E363C90F8F1B6217" \
+      -o /etc/apt/keyrings/git-core.asc \
+ && echo "deb [arch=amd64 signed-by=/etc/apt/keyrings/git-core.asc] https://ppa.launchpadcontent.net/git-core/ppa/ubuntu noble main" \
+      > /etc/apt/sources.list.d/git-core.list \
  && apt-get update \
  && apt-get install -y --no-install-recommends \
-      docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin \
+      docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin git \
  && rm -rf /var/lib/apt/lists/*
 
 # Jobs run as `runner`, with passwordless sudo like GitHub-hosted runners.
