@@ -3,7 +3,7 @@
 Runs GitHub Actions jobs in [Render sandboxes](https://render.com), one sandbox per job.
 
 A Render web service receives GitHub's `workflow_job` webhooks. For each queued job that
-asks for the `render-sandbox` label, it:
+asks for the `render-sandbox` label, or a [plan label](#choosing-a-plan), it:
 
 1. Registers a one-job (JIT) runner through a GitHub App.
 2. Starts a sandbox from the `ci-runner` image, which has Docker and the Actions runner.
@@ -49,12 +49,32 @@ Workflows opt in with:
 runs-on: [self-hosted, render-sandbox]
 ```
 
+### Choosing a plan
+
+Use a plan label in place of `render-sandbox` to pick the sandbox size:
+
+| Label | vCPUs | RAM | Suggested use |
+|---|---:|---:|---|
+| `render-sandbox-1c-2g` | 1 | 2 GB | Lightweight checks |
+| `render-sandbox-2c-4g` | 2 | 4 GB | General CI |
+| `render-sandbox-4c-8g` | 4 | 8 GB | Race tests, browser tests, builds |
+| `render-sandbox-8c-16g` | 8 | 16 GB | Heavy integration tests, parallel builds |
+| `render-sandbox` | | | The default plan, `2c-4g` unless `SANDBOX_PLAN` changes it |
+
+```yaml
+runs-on: [self-hosted, render-sandbox-4c-8g]
+```
+
+Use exactly one of these labels per job. A job with two of them gets no runner and stays
+queued. Each runner carries only its own label, because GitHub gives a job to any runner that
+has all of its labels, and a default job could otherwise take a larger runner.
+
 A job that asks for any other custom label is left alone. GitHub routes jobs by label only,
 so these sandboxes don't absorb overflow from GitHub-hosted runners.
 
 ## Sandboxes
 
-- Plan `2c-4g`, set with `SANDBOX_PLAN`.
+- The job's label sets the plan. Plain `render-sandbox` uses `SANDBOX_PLAN` (`2c-4g`).
 - Idle suspension is off (`idle_timeout_seconds=0`). The lifetime cap is 6 hours, set with
   `JOB_TIMEOUT_SECONDS`.
 - Jobs run as the `runner` user with passwordless sudo, as on GitHub-hosted runners.
